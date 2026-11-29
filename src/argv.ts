@@ -21,15 +21,15 @@ export type ArgvParse = ArgvOk | ArgvFail;
 // 「逐词可判」的（`type a > b` 是读 + 写，白名单就管不住它了）。引号内的组合符是字面量，
 // cmd 不会当元字符，不算 opaque。
 const COMPOSE_CHARS = new Set(["<", ">", "|", "&", ";", "(", ")", "^"]);
-// % 例外：cmd.exe 对 %VAR% 的展开连双引号都拦不住（`type "%APPDATA%\x"` 照样展开），
-// 所以引号内外一律算 opaque。
+// % 例外：cmd.exe 对 %VAR% 的展开连双引号都拦不住（`type "%APPDATA%\x"` 照样展开）。
+// 任何字面 % 一律触发 opaque——故意不做 %VAR% 形态正则（畸形 % 注入面会漏），宁可错问。
 const VAR_EXPAND = "%";
 
 export function parseArgv(command: string): ArgvParse {
   const argv: string[] = [];
   let cur = "";
   let hasWord = false; // 连续空格与空引号 "" 的记账——没有它空引号会凭空丢词
-  let inQuote: '"' | "'" | null = null;
+  let inQuote: '"' | null = null;
   let opaque = false;
   let opaqueWhy = "";
 
@@ -50,8 +50,10 @@ export function parseArgv(command: string): ArgvParse {
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
-      inQuote = ch;
+    if (ch === '"') {
+      // 方言对齐（OCR 应修）：只认双引号——cmd.exe 不把单引号当引用符（`echo it's` 是三个
+      // 普通词），单引号也当引用的话合法命令会误报「引号不闭合」。本作品 Windows 款。
+      inQuote = '"';
       hasWord = true;
       continue;
     }
@@ -81,10 +83,12 @@ export function parseArgv(command: string): ArgvParse {
 }
 
 // 路径样词识别（启发式）：含 \ 或 ..、盘符开头、./ 或 ~ 开头——像路径就交围挡核对。
-// 裸 / 开头不算：Windows 开关风格（/q /s）会误伤；正斜杠相对路径（notes/a.md）两可——
-// 认不出 = 策略层兜底问人，不在眼睛里硬猜（宁问勿放）。
+// 正斜杠绝对路径/UNC（//server/share/x、/etc/passwd）也算：第一个 / 之后还有 / 就是路径
+// 不是开关（开关风格 /q /s 只有一段）——不认这条，白名单头会带着界外读直接 pass（OCR 必修）。
+// 剩下认不出的形态策略层兜底问人，不在眼睛里硬猜（宁问勿放）。
 export function looksLikePath(word: string): boolean {
   if (word.includes("\\") || word.includes("..")) return true;
   if (/^[a-zA-Z]:/.test(word)) return true;
+  if (word.startsWith("/") && word.includes("/", 1)) return true;
   return word.startsWith("./") || word.startsWith(".\\") || word.startsWith("~");
 }

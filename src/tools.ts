@@ -53,6 +53,9 @@ const GREP_MAX_FILES = 500;
 const GREP_MAX_HITS = 40;
 
 function grepWorkspace(pattern: string, rootDir?: string): string {
+    // 缺省根 = process.cwd()：与 main.ts 启动时定死的 workspaceRoot 同源（今天恒等）。
+    // 哪天两者分家（workspaceRoot 改传别处），这里必须改穿真根——围挡判的是 workspaceRoot，
+    // 执行与判定不能各用各的基准（两法官打架家族，OCR 记档）。
     const base = rootDir ?? process.cwd();
     const needle = pattern.toLowerCase();
     let scanned = 0;

@@ -78,6 +78,16 @@ test("parse-fail：空命令 / 纯空白", () => {
   }
 });
 
+test("方言对齐 cmd.exe：单引号是字面量，echo it's 不再误报引号不闭合", () => {
+  const r = parseArgv("echo it's fine");
+  assert.equal(r.kind, "parse-ok");
+  if (r.kind === "parse-ok") assert.deepEqual(r.argv, ["echo", "it's", "fine"]);
+
+  const q = parseArgv("dir 'my folder'"); // cmd 下单引号不分词——两个词，各自带字面引号
+  assert.equal(q.kind, "parse-ok");
+  if (q.kind === "parse-ok") assert.deepEqual(q.argv, ["dir", "'my", "folder'"]);
+});
+
 test("looksLikePath：反斜杠/.. /盘符/./ ~ 认路径；裸 / 开头是开关不认（防 /q 误伤）", () => {
   assert.equal(looksLikePath("..\\秘密.txt"), true);
   assert.equal(looksLikePath("notes\\a.md"), true);
@@ -89,4 +99,10 @@ test("looksLikePath：反斜杠/.. /盘符/./ ~ 认路径；裸 / 开头是开�
   assert.equal(looksLikePath("/s"), false);
   assert.equal(looksLikePath("x.txt"), false);
   assert.equal(looksLikePath("-rf"), false);
+});
+
+test("looksLikePath：正斜杠绝对路径/UNC 认路径（OCR 必修：白名单头带界外读不能 pass）", () => {
+  assert.equal(looksLikePath("/etc/passwd"), true);
+  assert.equal(looksLikePath("//server/share/x"), true);
+  assert.equal(looksLikePath("\\\\server\\share"), true); // 反斜杠 UNC 本来就命中 \ 规则
 });

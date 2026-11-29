@@ -118,7 +118,7 @@ function judgeExecute(args: Record<string, unknown>, mode: GateMode, workspaceRo
     return {
       kind: "block",
       tool: "execute_command",
-      reason: `命令要碰的「${outside[0]}」在工作区 ${workspaceRoot} 之外`,
+      reason: `命令要碰的「${outside.join("、")}」在工作区 ${workspaceRoot} 之外`,
     };
   }
   if (parsed.opaque) {

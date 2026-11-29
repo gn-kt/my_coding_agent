@@ -116,6 +116,13 @@ test("验收 2：白名单头带越界路径词 → block，yolo 也不豁免（
   }
 });
 
+test("OCR 必修反例：正斜杠绝对路径/UNC 界外读 → block（白名单头也拦）", () => {
+  const posix = decideGate("execute_command", { command: "cat /etc/passwd" }, "safe", ROOT);
+  assert.equal(posix.kind, "block");
+  const unc = decideGate("execute_command", { command: "type //server/share/x" }, "yolo", ROOT);
+  assert.equal(unc.kind, "block"); // 两档不豁免
+});
+
 test("验收 3：组合符不吃白名单——safe 降级 ask，yolo 维持全放", () => {
   const safe = decideGate("execute_command", { command: "type a.txt > out.txt" }, "safe", ROOT);
   assert.equal(safe.kind, "ask");

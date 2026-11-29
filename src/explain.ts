@@ -85,6 +85,21 @@ export async function talk(
       return message.content; // 不开单 = 侧枝这一问收工（最后一圈摘了工具，必然走到这）
     }
 
+    // 协议成对硬校验（OCR 应修）：assistant 带 tool_calls 必须有 tool 结果配平，否则 resume
+    // 再投影就炸协议 400。最后一圈模型方言不守「none」仍开单 → 一律不执行，逐单入账「步数
+    // 用尽未执行」配平，然后 fail-loud——repl 单圈隔离接住，注脚永远吃不到哨兵串。
+    if (isFinalRound) {
+      for (const call of message.tool_calls) {
+        const orphan = appendMessage(stem, tailId(entries), {
+          role: "tool",
+          tool_call_id: call.id,
+          content: "侧枝步数用尽，本单未执行。",
+        });
+        entries.push(orphan);
+      }
+      throw new Error("侧枝步数用尽仍收到工单——强制中止（树已配平存盘，可直接续）");
+    }
+
     for (const call of message.tool_calls) {
       console.log(`侧枝开单：${call.function.name} 参数：${call.function.arguments}`);
       const args = parseToolArgs(call);
@@ -98,8 +113,14 @@ export async function talk(
         console.log(`🚫 侧枝围挡拦截：${decision.reason}`);
         result = blockResult(call, decision.reason);
       } else if (decision.kind === "ask") {
-        // 侧枝没有问人通道（复述检验/追问不该被打断）——问不了 = 拒，结果如实入账
-        result = blockResult(call, "侧枝场景只有只读工具，这项调用没有批准通道");
+        // 侧枝没有问人通道（复述检验/追问不该被打断）——问不了 = 拒（宁可拒服务）。
+        // 文案专用（OCR 应修）：别借围挡话术——「改到工作区内」会把模型引去改路径重试，
+        // 而这里该指的路是「换只读工具或直接讲解」。
+        result = {
+          role: "tool",
+          tool_call_id: call.id,
+          content: `拒绝（未执行）：侧枝只有只读工具（${READONLY_TOOLS.join("/")}），${call.function.name} 没有批准通道。请改用只读工具查证，或直接用讲解回答。`,
+        };
       } else {
         result = executeReadonlyTool(call); // 只认场景子集登记簿——写类幻觉单进不了执行区
       }
