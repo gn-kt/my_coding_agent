@@ -11,23 +11,24 @@
 - `npm run dev -- --check`      # 模型能力两段式检查（想法 #6，免钥匙不可——探针真发请求；零会话副作用）
 - `npm run dev -- --resume <id> "任务"`  # 从树投影重建上下文续跑
 - `npm run dev -- -i [会话id]`  # REPL 解释树模式（Phase 3）：/explain /back /tree /exit
-- `npm run dev -- [--yolo] …`   # 审批档位（想法 #9）：缺省 safe 弹卡问人，--yolo 全放行（围挡仍生效）
+- `npm run dev -- [--yolo] …`   # 审批档位（想法 #9）：缺省 safe 弹卡问人，--yolo 全放行（硬围挡仍生效：写越界/命令越界路径词/读类界外两档都拦）
 - `npm run dev -- --watch <id>` # 只读观测者（想法 #8 L0）：第二进程旁观会话，免钥匙零 token，写不进一个字
 - `npm run typecheck`           # 质检——独立于 dev，两道门都要过
-- `npm test`                    # node:test 单测 55 条（切点铁律 / 树校验 / 路径投影 / 复述判定 / 审批门 / 能力档案 / 探针 / 观测者）
+- `npm test`                    # node:test 单测 85 条（切点铁律 / 树校验 / 路径投影 / 复述判定 / argv 拆词 / 策略表判定单 / 场景子集 / 能力档案 / 探针 / 观测者）
 
 ## 目录约定
 - `src/types.ts`     类型合同（Entry 判别联合：message / compaction / branch_summary）
 - `src/env.ts`       .env 读取器——**必须是 main.ts 第一根电线**（顺序不能动）
-- `src/tools.ts`     Tool 接口 + 注册表 + 三工具（read/write/execute）+ executeTool 哨兵
+- `src/tools.ts`     Tool 接口 + 注册表 + 五工具（read/list_dir/grep/write/execute）+ executeTool 哨兵 + executeReadonlyTool 场景子集执行器 + READONLY_TOOLS
+- `src/argv.ts`      命令拆词器（L1 想法 #9 上半）：parseArgv（引号/组合符/% → opaque，引号不闭合 → parse-fail）+ looksLikePath（启发式眼睛，认不出的形态策略层兜底问人）
 - `src/llm.ts`       `chat()`：GLM 薄 seam + 错误守卫（200 信封里的 error 也要认）
 - `src/session.ts`   JSONL 树 I/O：只追加；loadSession/validateTree 树形校验 fail-loud
 - `src/projection.ts` 路径投影（叶子→根）+ 注脚消息 + renderTree（/tree）
 - `src/compaction.ts` 阈值触发 + 合法切点 + 两级摘要（路径感知，只在主线上跑）
 - `src/agent.ts`     `runAgent()` 主循环 + SYSTEM_PROMPT + 软着陆
-- `src/explain.ts`   侧枝域：talk（无工具问答）+ 复述判定标记 + 注脚 prompt
+- `src/explain.ts`   侧枝域：talk（只读三件小循环，边界 ≤4 圈，末圈摘工具软着陆）+ 复述判定标记 + 注脚 prompt
 - `src/repl.ts`      REPL 状态机（主线 ↔ 侧枝 ↔ 复述检验）+ resume 态还原
-- `src/approval.ts`  L0 审批门（想法 #9）：pass/ask/block 三面单 + 工作区围挡 + fail-closed
+- `src/approval.ts`  调用策略门（想法 #9：L0 审批 + L1 逐调用策略表）：pass/ask/block 三面单 + 工作区围挡（读类也拦界外）+ execute_command 判定单（白名单免问/越界 block/opaque 降级 ask）+ fail-closed
 - `src/capability.ts` 模型权威档案先验判级（想法 #6 上半：零 token 纯函数）
 - `src/probe.ts`     模型实测探针（想法 #6 下半：工具调用/usage 两探针，判据与主循环同一把刀）
 - `src/watch.ts`     只读观测者（想法 #8 L0）：轮询 tail + 宽容解析（尾行半行等下轮，中间行损坏 fail-loud）+ 状态快照（detectBranch 同一把刀）
@@ -46,3 +47,5 @@
 10. **闸门顺序：先验本地资源、再验外部依赖**——钥匙检查挡在 loadSession 前面，坏会话文件的 fail-loud 永远轮不到报（被钥匙错误掩盖）
 11. **readline 不能喂管道**：非 TTY（`printf ... | npm run dev -- -i`）时逐行 `rl.question()` 会在长 await（任务跑圈）期间被 EOF 关掉接口，恢复后必炸 `ERR_USE_AFTER_CLOSE`——非 TTY 模式要整读 stdin 自建行队列（`readFileSync(0)`），只有真人才走 readline（Phase 3 验收首跑实锤）
 12. **压缩三阈值是联动的，别单看一个**：`KEEP_RECENT_TOKENS` 小于单条工具结果的估算 token 时，切点算法从叶往回第一步就超预算、且切点之后全是 tool 条目 → 正确返回「无合法切点」不压缩——不是 bug，是阈值配错（验收回归实锤：KEEP=200 不触发，KEEP=5000 立即触发）
+13. **拆词器方言必须对齐真跑的 shell**：`execSync` 在 Windows 走 cmd.exe——只认双引号，单引号是字面量。拆词器若把 `'` 当引用符，`echo it's` 会误报「引号不闭合」（OCR 实锤）；同理 cmd 引号内也展开 `%VAR%`，引号不是护身符
+14. **assistant 带 tool_calls 必须有 tool 结果配平**（OpenAI 协议成对硬校验）——末圈软着陆摘了工具模型仍可能开单：不执行、逐单补「未执行」结果配平再中止；裸 throw 留悬空 tool_calls，resume 再投影就炸协议 400
