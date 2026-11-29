@@ -42,12 +42,13 @@ async function closeBranch(
   stem: string,
   header: SessionHeader,
   entries: Entry[],
+  workspaceRoot: string,
   term: string,
   passed: boolean,
 ): Promise<void> {
   const branchRoot = findBranchRoot(pathFromLeaf(entries, tailId(entries)));
   if (!branchRoot) throw new Error("收枝失败：活跃路径上找不到侧枝根标记——状态机与树脱节");
-  const summary = await talk(stem, header, entries, PROMPTS.footnote);
+  const summary = await talk(stem, header, entries, workspaceRoot, PROMPTS.footnote);
   console.log(`—— 注脚内容 ——\n${summary}`); // 挂回主线前先亮货：用户该看到注脚写了什么
   const leaf = tailId(entries);
   if (!leaf) throw new Error("收枝失败：注脚生成后树尾为空"); // talk 后树必非空，这行给类型一个诚实的出口
@@ -149,7 +150,7 @@ export async function runRepl(opts: {
             console.log(`「${term}」已解释过（见注脚）：\n${seen.summary}\n想再深入就换个更具体的说法问。`);
             continue;
           }
-          const answer = await talk(stem, header, entries, makeBranchQuestion(term));
+          const answer = await talk(stem, header, entries, workspaceRoot, makeBranchQuestion(term));
           console.log(answer);
           mode = { state: "explain", term };
           continue;
@@ -162,13 +163,13 @@ export async function runRepl(opts: {
             continue;
           }
           if (mode.state === "explain") {
-            const question = await talk(stem, header, entries, PROMPTS.checkQuestion);
+            const question = await talk(stem, header, entries, workspaceRoot, PROMPTS.checkQuestion);
             console.log(question); // 考题必须上屏——看不见题没法复述
             mode = { state: "check", term: mode.term, attempts: 0 };
             continue;
           }
           console.log("已放弃本次复述检验。");
-          await closeBranch(stem, header, entries, mode.term, false);
+          await closeBranch(stem, header, entries, workspaceRoot, mode.term, false);
           mode = { state: "idle" };
           continue;
         }
@@ -179,18 +180,18 @@ export async function runRepl(opts: {
             await runAgent({ stem, header, entries, task: line, maxSteps, compaction, gateMode, workspaceRoot, ask }),
           );
         } else if (mode.state === "explain") {
-          console.log(await talk(stem, header, entries, line));
+          console.log(await talk(stem, header, entries, workspaceRoot, line));
         } else {
           // 复述检验：答案 + 判定指令（两条入账，模型一起看）
-          const reply = await talk(stem, header, entries, line, PROMPTS.judge);
+          const reply = await talk(stem, header, entries, workspaceRoot, line, PROMPTS.judge);
           console.log(reply); // 点评 + 【判定：…】一起上屏
           const passed = parseVerdict(reply);
           if (passed || mode.attempts >= MAX_CHECK_ATTEMPTS) {
-            await closeBranch(stem, header, entries, mode.term, passed);
+            await closeBranch(stem, header, entries, workspaceRoot, mode.term, passed);
             mode = { state: "idle" };
           } else {
             mode = { ...mode, attempts: mode.attempts + 1 };
-            console.log(await talk(stem, header, entries, PROMPTS.reexplain));
+            console.log(await talk(stem, header, entries, workspaceRoot, PROMPTS.reexplain));
             console.log(`—— 第 1 次复述未过，再讲一遍；最多 ${MAX_CHECK_ATTEMPTS + 1} 次复述机会 ——`);
           }
         }

@@ -1,17 +1,24 @@
 // explain.ts —— 解释树（想法 #7）：侧枝问答 + 复述检验 + 注脚生成
 // 侧枝三铁律（intent 反例 2/3/4）：全文不进主线上下文（回主线只靠注脚）；
-// 复述不过不静默回主线（注脚带「待巩固」）；物理禁工具（chat 不发 tools 字段，同软着陆手法）。
+// 复述不过不静默回主线（注脚带「待巩固」）；工具面按场景裁剪——L1+#10 升级后只发只读三件
+// （物理开不出写单，替代原「零工具」），模型可边查文件边讲解（治「没读过的文件」盲区）。
 import type { Entry, Message, SessionHeader } from "./types.js";
 import { chat } from "./llm.js";
 import { appendMessage } from "./session.js";
 import { buildProjection } from "./projection.js";
+import { READONLY_TOOLS, getToolSchemas, executeReadonlyTool } from "./tools.js";
+import { decideGate, parseToolArgs, blockResult } from "./approval.js";
 
 // 侧枝根标记：/explain 的首条 user 条目前缀——resume 靠它在活跃路径上认出「正站在侧枝里」
 export const BRANCH_MARKER = "【侧枝提问】";
 
-// 侧枝系统提示后缀：主 system prompt 要求「必须调用工具」，侧枝恰恰相反——不发 tools 的同时
-// 把话说明白，两头堵住，模型不再尝试开单
-const BRANCH_SYSTEM_SUFFIX = "\n当前处于解释模式侧枝：你没有工具，只做讲解，用大白话。";
+// 侧枝系统提示后缀：主 system prompt 要求「必须调用工具」，侧枝把工具面说明白——
+// 只读三件可以真查（文件盲区的解药），写入/执行物理不存在（schema 没发 + 子集执行器双保险）
+const BRANCH_SYSTEM_SUFFIX =
+  "\n当前处于解释模式侧枝：你只有只读工具（read_file 读文件 / list_dir 列目录 / grep 搜内容），需要看代码或文件时就真的调用工具去查，不要凭空猜；你没有写入文件和执行命令的能力。";
+
+// 侧枝步数预算：只读查证 + 讲解用不了几圈；最后一圈摘工具强制文本收口（同主循环软着陆手法）
+const BRANCH_MAX_STEPS = 4;
 
 export function makeBranchQuestion(term: string): string {
   return `${BRANCH_MARKER}${term}——请解释这个概念，用大白话。`;
@@ -45,12 +52,15 @@ export function tailId(entries: Entry[]): string | null {
   return entries.length > 0 ? entries[entries.length - 1].id : null;
 }
 
-// 侧枝通用一问：content 入账（可带第二段 instruction，如判定指令）→ 按活跃路径投影（无工具）发车 → 回答回账。
-// 全部侧枝交互（追问/出题/判定/注脚）都走这一条路——账本原则：模型可见即已记录。
+// 侧枝通用一问（L1+#10 升级：有界只读小循环）：content 入账 → ≤ BRANCH_MAX_STEPS 圈
+// 「按活跃路径投影 + 只读三件 schema 发车 → 开单过同一道围挡（decideGate safe 口径）→
+// 只读直落执行 / 拦截结果如实入账」→ 不开单 = 讲解完成。工具法律只有一条：主线侧枝
+// 同一个法官（两法官打架是站 5 亲手撞过的坑）；侧枝无问人通道，问不了 = 拒（宁可拒服务）。
 export async function talk(
   stem: string,
   header: SessionHeader,
   entries: Entry[],
+  workspaceRoot: string,
   content: string,
   instruction?: string,
 ): Promise<string> {
@@ -60,12 +70,43 @@ export async function talk(
     const inst = appendMessage(stem, tailId(entries), { role: "user", content: instruction });
     entries.push(inst);
   }
-  const messages: Message[] = [
-    { role: "system", content: header.systemPrompt + BRANCH_SYSTEM_SUFFIX },
-    ...buildProjection(entries),
-  ];
-  const { message } = await chat(messages, [], "none"); // "none" = 连工具登记簿都不发——物理禁开单
-  const replyEntry = appendMessage(stem, tailId(entries), message);
-  entries.push(replyEntry);
-  return message.content;
+
+  for (let step = 1; step <= BRANCH_MAX_STEPS; step++) {
+    const messages: Message[] = [
+      { role: "system", content: header.systemPrompt + BRANCH_SYSTEM_SUFFIX },
+      ...buildProjection(entries),
+    ];
+    const isFinalRound = step === BRANCH_MAX_STEPS;
+    const { message } = await chat(messages, getToolSchemas(READONLY_TOOLS), isFinalRound ? "none" : "auto");
+    const replyEntry = appendMessage(stem, tailId(entries), message);
+    entries.push(replyEntry);
+
+    if (!message.tool_calls || message.tool_calls.length === 0) {
+      return message.content; // 不开单 = 侧枝这一问收工（最后一圈摘了工具，必然走到这）
+    }
+
+    for (const call of message.tool_calls) {
+      console.log(`侧枝开单：${call.function.name} 参数：${call.function.arguments}`);
+      const args = parseToolArgs(call);
+      const decision =
+        args === null
+          ? { kind: "block" as const, tool: call.function.name, reason: "工单参数解析失败，无法核对围挡" }
+          : decideGate(call.function.name, args, "safe", workspaceRoot);
+
+      let result: Message;
+      if (decision.kind === "block") {
+        console.log(`🚫 侧枝围挡拦截：${decision.reason}`);
+        result = blockResult(call, decision.reason);
+      } else if (decision.kind === "ask") {
+        // 侧枝没有问人通道（复述检验/追问不该被打断）——问不了 = 拒，结果如实入账
+        result = blockResult(call, "侧枝场景只有只读工具，这项调用没有批准通道");
+      } else {
+        result = executeReadonlyTool(call); // 只认场景子集登记簿——写类幻觉单进不了执行区
+      }
+      const resultEntry = appendMessage(stem, tailId(entries), result);
+      entries.push(resultEntry);
+    }
+  }
+  // 理论不可达：最后一圈 toolChoice "none" 必返文本；这行只防 API 异常路径（与主循环同口径）
+  return "（侧枝步数用尽，强制收口）";
 }
