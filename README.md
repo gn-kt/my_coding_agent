@@ -11,10 +11,10 @@ npm run dev -- [--yolo] …          # 审批档位：缺省 safe（写入/写�
 npm run dev -- --list              # 列历史会话（免钥匙）
 npm run dev -- --check             # 模型能力两段式检查（先验档案 + 实测探针）
 npm run dev -- --resume <id> "任务" # 从会话树投影重建上下文续跑
-npm run dev -- -i                  # 交互模式（解释树）：/explain <术语> /back /tree /exit
+npm run dev -- -i                  # 交互模式（解释树）：/explain <术语> /back /rollback <id|N> /unrevert /tree /exit
 npm run dev -- --watch <id>        # 只读观测者：第二进程旁观会话实时上屏（免钥匙零 token，写不进一个字）
 npm run typecheck                  # 类型质检（独立于运行）
-npm test                           # node:test 单测 85 条
+npm test                           # node:test 单测 101 条
 ```
 
 钥匙：项目根建 `.env`（已被 gitignore）：
@@ -37,10 +37,11 @@ main.ts         入口：one-shot / --list / --check / --resume / -i（REPL）/ 
  │   └ approval.ts  调用策略门：每工具一张判定单（pass/ask/block）+ 工作区围挡（读类也拦界外）+ execute_command 拆词判定 + fail-closed
  ├ argv.ts      命令拆词器（启发式眼睛）：引号/组合符/% → opaque；引号不闭合 → parse-fail；looksLikePath 认路径样词
  ├ session.ts   会话树 I/O：JSONL 一行一条 entry 只追加；树形校验 fail-loud
- ├ projection.ts 投影：活跃路径（叶子→根）→ messages；注脚消息；renderTree / entryLabel
+ ├ projection.ts 投影：活跃路径（叶子→根）→ messages；注脚消息；renderTree（/tree，★ 标活跃线）/ entryLabel
  ├ compaction.ts 阈值触发 + 合法切点（永不切 tool 对）+ 两级摘要（路径感知）
  ├ explain.ts   侧枝域：只读三件小循环（边查文件边讲解）+ 复述检验判定 + 注脚生成
- ├ repl.ts      状态机：主线 ↔ 侧枝（/explain）↔ 复述检验（/back）
+ ├ rollback.ts  回滚纯逻辑（想法 #14）：定位（id|N，线外拒）+ 协议配平校验（劈对拒，提示最近合法落点不自动滑）
+ ├ repl.ts      状态机：主线 ↔ 侧枝（/explain）↔ 复述检验（/back）↔ 悔棋（/rollback /unrevert，redirect 一次性票）
  ├ capability.ts / probe.ts  模型能力两段式：权威档案零 token 先验 + 实测两探针
  └ watch.ts     只读观测者：轮询 tail + 宽容解析 + 现场快照（detectBranch 同一把刀）
 env.ts / types.ts  .env 读取器（最先加载）/ Entry 判别联合（3 种条目）
@@ -54,5 +55,6 @@ env.ts / types.ts  .env 读取器（最先加载）/ Entry 判别联合（3 种�
 - **调用策略门**（想法 #9 L0+L1）：safe/yolo 两档；围挡随工具不随场景（读类界外也拦）；`execute_command` 拆 argv 后有得判——界内只读白名单免问、看得见的越界路径词两档都拦、组合符/%/拆不开降级问人（启发式眼睛：认得出的必拦，认不出的宁问勿放）——「拆是为了让围挡有得判」
 - **模型能力两段式**（想法 #6）：硬规格先验判级（门禁拦事实）+ 实测探针复核（判据与主循环同一把刀），绝不静默降级
 - **只读观测者**（想法 #8 L0）：第二进程盯同一个 jsonl，事实靠追加、视图靠重算——看得见每个字，写不进一个字
+- **会话回滚**（想法 #14）：`/rollback <id|N>` 悔棋——**回滚不改树，改的是「脚下这条线」**：redirect 纯内存零写入，下一句挂目标珠下，弃线原样留树自动线外（模型自动「失忆」）；协议配平校验劈对拒（fail-loud 提示最近合法落点，不自动滑）；`/unrevert` 回程票；`/tree` ★ 标活跃线——「树里有过 ≠ 脚下踩着」的可见版
 
 设计决策与红线：`docs/intent.md`、`docs/spec.md`、`docs/内核生态分配表.md`；踩坑档案：`CLAUDE.md`（14 坑）。
