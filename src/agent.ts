@@ -36,7 +36,11 @@ export async function runAgent(opts: {
   ask?: Asker; // 问人通道：REPL 传自家 rl；缺省自建 readline（one-shot 场景）
 }): Promise<string> {
   const { stem, header, entries, task, maxSteps, compaction, gateMode, workspaceRoot } = opts;
-  // 第一颗珠挂点：rollback redirect 优先，否则数组尾（追加写 ⇒ 数组尾 = 活跃叶）；之后照旧数组尾链
+  // 第一颗珠挂点：rollback redirect 优先，否则数组尾（追加写 ⇒ 数组尾 = 活跃叶）；之后照旧数组尾链。
+  // 存在性校验（OCR 应修）：挂点不在树里就落珠 = 悬空 parentId，resume 永久拒载
+  if (opts.parentOverride && !entries.some((e) => e.id === opts.parentOverride)) {
+    throw new Error(`redirect 挂点失效：${opts.parentOverride} 不在会话树里`);
+  }
   let lastId: string | null = opts.parentOverride ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
   let lastUsage: TokenUsage | null = null; // 最近一次响应的 token 账单（压缩触发靠它，pi 口径）
   // 问人通道缺省 = 自建 readline 逐问开关（one-shot / --resume 用）；REPL 注入自家 rl 复用同一 stdin

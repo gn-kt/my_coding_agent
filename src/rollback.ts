@@ -20,11 +20,12 @@ export function pendingCallsAt(path: Entry[], uptoIncl: number): number {
 }
 
 // 最近合法落点：从落点往前找第一个配平位置（含落点自己），返回路径下标。
+// 循环走尽仍没配平点 = 树协议损坏（root 都不配平）——fail-loud 拒绝，不静默给误导落点（OCR 应修）
 export function nearestLegalIndex(path: Entry[], k: number): number {
   for (let i = k; i >= 0; i--) {
     if (pendingCallsAt(path, i) === 0) return i;
   }
-  return 0; // 理论不可达：自家树根必是 user 任务珠（恒配平）
+  throw new Error("整条活跃路径（含根）找不到配平点——会话树协议损坏");
 }
 
 // 落点配平校验：非法 = fail-loud + 人话提示最近合法落点（**不自动滑**——滑 = 替用户做决定，
@@ -48,10 +49,15 @@ export function locateRollbackTarget(arg: string, entries: Entry[]): { path: Ent
 
   if (/^\d+$/.test(arg)) {
     const n = Number(arg);
-    if (n < 1 || n > path.length) {
-      throw new Error(`回滚失败：第 ${n} 颗超出活跃路径范围（1-${path.length}）`);
+    if (n >= 1 && n <= path.length) return { path, index: n - 1 };
+    // 纯数字也可能是 8 位 id（newId = randomUUID().slice(0, 8)，全数字概率 ~2.3%/珠）——
+    // N 越界时回退按 id 找：在树里 = 按 id 口径走（线上校验照过）；不在树里才报 N 越界（OCR 应修）
+    if (entries.some((e) => e.id === arg)) {
+      const idx = path.findIndex((e) => e.id === arg);
+      if (idx !== -1) return { path, index: idx };
+      throw new Error(`回滚失败：${arg} 不在活跃路径上（线外珠不可作为落点）——/tree 查活跃线上的 id`);
     }
-    return { path, index: n - 1 };
+    throw new Error(`回滚失败：第 ${n} 颗超出活跃路径范围（1-${path.length}）`);
   }
 
   const idx = path.findIndex((e) => e.id === arg);

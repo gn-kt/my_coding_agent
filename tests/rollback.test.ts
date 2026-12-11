@@ -88,6 +88,17 @@ test("空会话无从回滚", () => {
   assert.throws(() => locateRollbackTarget("1", []), /空会话/);
 });
 
+test("纯数字 id 撞 N（newId 全数字 ~2.3%/珠）：N 越界回退按 id 落点；线外报线外", () => {
+  const digitLeaf = msg("12345678", "u7", "user", "全数字id珠"); // 数组尾 = 活跃叶
+  const e2: Entry[] = [...entries, digitLeaf];
+  const { path, index } = locateRollbackTarget("12345678", e2); // N=12345678 越界 → 回退 id 命中
+  assert.equal(path[index].id, "12345678");
+  const outside = msg("87654321", "a9", "user", "线外全数字"); // a9 本身线外
+  const e3 = [...entries];
+  e3.splice(e3.length - 1, 0, outside); // 插在数组尾之前——数组尾必须保持 u7（追加序=活跃叶）
+  assert.throws(() => locateRollbackTarget("87654321", e3), /不在活跃路径上/);
+});
+
 // —— 协议成对硬校验：pending 计数（调用与结果不可分，compaction 切点同族铁律）——
 
 test("pending：a2 处欠 2 张，t3 处欠 1 张，t4 处配平", () => {

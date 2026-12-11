@@ -65,6 +65,10 @@ export async function talk(
   instruction?: string,
   parentOverride?: string | null, // /rollback redirect（想法 #14）：第一颗珠挂点；缺省挂数组尾
 ): Promise<string> {
+  // 存在性校验（OCR 应修）：挂点 id 不在树里就落珠 = 悬空 parentId，resume 被 validateTree 永久拒载
+  if (parentOverride && !entries.some((e) => e.id === parentOverride)) {
+    throw new Error(`redirect 挂点失效：${parentOverride} 不在会话树里`);
+  }
   const q = appendMessage(stem, parentOverride ?? tailId(entries), { role: "user", content });
   entries.push(q);
   if (instruction) {

@@ -49,10 +49,11 @@ async function closeBranch(
   workspaceRoot: string,
   term: string,
   passed: boolean,
+  parentOverride?: string | null, // /rollback 票透传（收枝注脚也走统一消费口径；常规路径恒 null）
 ): Promise<void> {
   const branchRoot = findBranchRoot(pathFromLeaf(entries, tailId(entries)));
   if (!branchRoot) throw new Error("收枝失败：活跃路径上找不到侧枝根标记——状态机与树脱节");
-  const summary = await talk(stem, header, entries, workspaceRoot, PROMPTS.footnote);
+  const summary = await talk(stem, header, entries, workspaceRoot, PROMPTS.footnote, undefined, parentOverride);
   console.log(`—— 注脚内容 ——\n${summary}`); // 挂回主线前先亮货：用户该看到注脚写了什么
   const leaf = tailId(entries);
   if (!leaf) throw new Error("收枝失败：注脚生成后树尾为空"); // talk 后树必非空，这行给类型一个诚实的出口
@@ -78,6 +79,13 @@ export async function runRepl(opts: {
   // 生命周期 = 本次 REPL 进程（intent 范围外明码标价：rollback 后 /exit 不输入 = 回滚丢失）
   let leafOverride: string | null = null;
   let revertOldTail: string | null = null;
+  // 票消费统一入口（OCR 必修采纳）：所有会入树的发话点（runAgent / talk×5）都要先 take 再传——
+  // 哪条路径先发话，票就被那颗珠消费（之后数组尾自然接管）。漏一处 = 检验链挂老线尾 + stale 票串场
+  const takeOverride = (): string | null => {
+    const po = leafOverride;
+    leafOverride = null;
+    return po;
+  };
   // 坑 11：非 TTY（管道喂入）不能逐行 question——readline 会在长 await（任务跑圈）期间读到 EOF
   // 并关闭接口，恢复后 question 必炸 ERR_USE_AFTER_CLOSE。管道模式整读 stdin 自建行队列，
   // 队列读尽 = 正常退出；只有 TTY（真人终端）才走 readline。
@@ -144,7 +152,7 @@ export async function runRepl(opts: {
       try {
         // —— /rollback <id|N>：悔棋（想法 #14）——旧珠一颗不删，下一句挂目标珠下，弃线自动线外。
         // 定位与配平校验全在 rollback.ts（fail-loud 不自动滑）；判态用同一把刀（detectBranch）重算
-        if (line.startsWith("/rollback")) {
+        if (line === "/rollback" || line.startsWith("/rollback ")) {
           const arg = line.slice("/rollback".length).trim();
           if (!arg) {
             console.log("用法：/rollback <id|N>（N = 活跃路径第 N 颗，1-based；/tree 每行带 id）");
@@ -212,22 +220,21 @@ export async function runRepl(opts: {
             continue;
           }
           if (mode.state === "explain") {
-            const question = await talk(stem, header, entries, workspaceRoot, PROMPTS.checkQuestion);
+            const question = await talk(stem, header, entries, workspaceRoot, PROMPTS.checkQuestion, undefined, takeOverride());
             console.log(question); // 考题必须上屏——看不见题没法复述
             mode = { state: "check", term: mode.term, attempts: 0 };
             continue;
           }
           console.log("已放弃本次复述检验。");
-          await closeBranch(stem, header, entries, workspaceRoot, mode.term, false);
+          await closeBranch(stem, header, entries, workspaceRoot, mode.term, false, takeOverride());
           mode = { state: "idle" };
           continue;
         }
 
         // —— 普通输入按状态分派 ——
-        // rollback 一次性票在发车前消费（成败都清——防旧票串到下一句；树已持久，报错续站不受影响）
+        // rollback 一次性票统一走 takeOverride()（OCR 必修采纳）：哪条路径先发话，票就被那颗珠
+        // 消费——check 分支的出题/判定/注脚同样消费，防检验链挂老线尾 + stale 票串到回主线后
         if (mode.state === "idle") {
-          const parentOverride = leafOverride;
-          leafOverride = null;
           console.log(
             await runAgent({
               stem,
@@ -239,20 +246,18 @@ export async function runRepl(opts: {
               gateMode,
               workspaceRoot,
               ask,
-              parentOverride,
+              parentOverride: takeOverride(),
             }),
           );
         } else if (mode.state === "explain") {
-          const parentOverride = leafOverride;
-          leafOverride = null;
-          console.log(await talk(stem, header, entries, workspaceRoot, line, undefined, parentOverride));
+          console.log(await talk(stem, header, entries, workspaceRoot, line, undefined, takeOverride()));
         } else {
           // 复述检验：答案 + 判定指令（两条入账，模型一起看）
-          const reply = await talk(stem, header, entries, workspaceRoot, line, PROMPTS.judge);
+          const reply = await talk(stem, header, entries, workspaceRoot, line, PROMPTS.judge, takeOverride());
           console.log(reply); // 点评 + 【判定：…】一起上屏
           const passed = parseVerdict(reply);
           if (passed || mode.attempts >= MAX_CHECK_ATTEMPTS) {
-            await closeBranch(stem, header, entries, workspaceRoot, mode.term, passed);
+            await closeBranch(stem, header, entries, workspaceRoot, mode.term, passed, takeOverride());
             mode = { state: "idle" };
           } else {
             mode = { ...mode, attempts: mode.attempts + 1 };
