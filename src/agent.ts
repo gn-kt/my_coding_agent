@@ -28,6 +28,7 @@ export async function runAgent(opts: {
   header: SessionHeader;
   entries: Entry[]; // 内存树（loadSession 给历史，新会话给 []）；本函数边跑边往里追加
   task: string;
+  parentOverride?: string | null; // /rollback redirect（想法 #14）：非空 = 第一颗任务珠挂这个 id 下（换叶子不删珠）；缺省挂数组尾
   maxSteps: number;
   compaction: CompactionConfig;
   gateMode: GateMode; // L0 审批门档位（main.ts 定死，缺省 safe——调用方必须显式给，agent 里不藏默认）
@@ -35,7 +36,8 @@ export async function runAgent(opts: {
   ask?: Asker; // 问人通道：REPL 传自家 rl；缺省自建 readline（one-shot 场景）
 }): Promise<string> {
   const { stem, header, entries, task, maxSteps, compaction, gateMode, workspaceRoot } = opts;
-  let lastId: string | null = entries.length > 0 ? entries[entries.length - 1].id : null;
+  // 第一颗珠挂点：rollback redirect 优先，否则数组尾（追加写 ⇒ 数组尾 = 活跃叶）；之后照旧数组尾链
+  let lastId: string | null = opts.parentOverride ?? (entries.length > 0 ? entries[entries.length - 1].id : null);
   let lastUsage: TokenUsage | null = null; // 最近一次响应的 token 账单（压缩触发靠它，pi 口径）
   // 问人通道缺省 = 自建 readline 逐问开关（one-shot / --resume 用）；REPL 注入自家 rl 复用同一 stdin
   const ownedRl = opts.ask ? null : readline.createInterface({ input, output });

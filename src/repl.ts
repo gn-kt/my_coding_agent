@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import type { CompactionConfig } from "./agent.js";
 import { runAgent } from "./agent.js";
 import { appendBranchSummary } from "./session.js";
-import { pathFromLeaf, renderTree } from "./projection.js";
+import { entryLabel, pathFromLeaf, renderTree } from "./projection.js";
 import { BRANCH_MARKER, PROMPTS, makeBranchQuestion, parseBranchTerm, parseVerdict, tailId, talk } from "./explain.js";
+import { assertCutLegal, locateRollbackTarget } from "./rollback.js";
 import { isYes } from "./approval.js";
 import type { Asker, GateMode } from "./approval.js";
 import type { Entry, MessageEntry, SessionHeader } from "./types.js";
@@ -17,7 +18,8 @@ type Mode =
   | { state: "explain"; term: string } // 侧枝：普通输入 = 追问下钻（无工具）
   | { state: "check"; term: string; attempts: number }; // 等复述答案（首答 + 1 次重答）
 
-const HELP = "命令：/explain <术语> 开侧枝 ｜ /back 回主线（先复述检验）｜ /tree 看树 ｜ /exit 退出";
+const HELP =
+  "命令：/explain <术语> 开侧枝 ｜ /back 回主线（先复述检验）｜ /rollback <id|N> 悔棋 ｜ /unrevert 撤销回滚 ｜ /tree 看树 ｜ /exit 退出";
 const MAX_CHECK_ATTEMPTS = 1; // 首答之外最多重答 1 次——两次复述都不过就以「待巩固」收枝
 
 // 侧枝根查找：detectBranch 与 closeBranch 共用一处语义（OCR 评审：别让两处 startsWith 各自漂移）。
@@ -29,9 +31,11 @@ function findBranchRoot(path: Entry[]): MessageEntry | undefined {
 
 // resume 态还原：沿活跃路径找侧枝根标记——命中 = 还在侧枝里。
 // 检验中退出视同解释中（检验可重跑，无损）；不在路径上的老侧枝天然不干扰。
-export function detectBranch(entries: Entry[]): Mode {
+// leafId 可选：缺省 = 数组尾（resume 口径）；/rollback、/unrevert 后传目标 id——同一把刀重算判态，
+// 回滚到带暗号的线上判 explain = 正确语义，不特判（intent 正常场景 2）。
+export function detectBranch(entries: Entry[], leafId: string | null = tailId(entries)): Mode {
   if (entries.length === 0) return { state: "idle" };
-  const root = findBranchRoot(pathFromLeaf(entries, tailId(entries)));
+  const root = findBranchRoot(pathFromLeaf(entries, leafId));
   if (!root) return { state: "idle" };
   return { state: "explain", term: parseBranchTerm(root.message.content) };
 }
@@ -68,6 +72,12 @@ export async function runRepl(opts: {
 }): Promise<void> {
   const { stem, header, entries, maxSteps, compaction, gateMode, workspaceRoot } = opts;
   let mode: Mode = detectBranch(entries);
+  // /rollback redirect（想法 #14）：换叶子不删珠——redirect 纯内存，rollback 本身零写入（append-only）。
+  // leafOverride 是一次性票：下一句发车即消费（挂目标珠下，之后数组尾自然接管）；
+  // revertOldTail 是 /unrevert 的回程票（rollback 时刻的数组尾，多次 rollback 覆盖）。
+  // 生命周期 = 本次 REPL 进程（intent 范围外明码标价：rollback 后 /exit 不输入 = 回滚丢失）
+  let leafOverride: string | null = null;
+  let revertOldTail: string | null = null;
   // 坑 11：非 TTY（管道喂入）不能逐行 question——readline 会在长 await（任务跑圈）期间读到 EOF
   // 并关闭接口，恢复后 question 必炸 ERR_USE_AFTER_CLOSE。管道模式整读 stdin 自建行队列，
   // 队列读尽 = 正常退出；只有 TTY（真人终端）才走 readline。
@@ -129,8 +139,47 @@ export async function runRepl(opts: {
         continue;
       }
 
-      // 单圈隔离（OCR 评审采纳）：一次 API 抖动不该杀掉整个会话——树已持久，报错续站
+      // 单圈隔离（OCR 评审采纳）：一次 API 抖动不该杀掉整个会话——树已持久，报错续站。
+      // /rollback、/unrevert 也住这层（真跑必修：fail-loud 抛错若在隔离外会炸穿整个 REPL）
       try {
+        // —— /rollback <id|N>：悔棋（想法 #14）——旧珠一颗不删，下一句挂目标珠下，弃线自动线外。
+        // 定位与配平校验全在 rollback.ts（fail-loud 不自动滑）；判态用同一把刀（detectBranch）重算
+        if (line.startsWith("/rollback")) {
+          const arg = line.slice("/rollback".length).trim();
+          if (!arg) {
+            console.log("用法：/rollback <id|N>（N = 活跃路径第 N 颗，1-based；/tree 每行带 id）");
+            continue;
+          }
+          const { path, index } = locateRollbackTarget(arg, entries);
+          assertCutLegal(path, index);
+          const target = path[index];
+          const dropped = path.length - 1 - index; // 数组尾 = 路径叶，弃珠数 = 叶与落点之差
+          if (dropped === 0) {
+            console.log(`回滚到当前树尾 [${target.id}]——没有珠可弃，等于原地重发；/unrevert 可回`);
+          } else {
+            console.log(
+              `↩️ 回滚到第 ${index + 1} 颗 [${target.id}] ${entryLabel(target)}\n   弃 ${dropped} 颗（弃线原样留树，/tree 可见）；下一句从这颗续起；/unrevert 可回`,
+            );
+          }
+          leafOverride = target.id;
+          revertOldTail = tailId(entries);
+          mode = detectBranch(entries, target.id);
+          continue;
+        }
+
+        // —— /unrevert：撤销最近一次回滚——下一句挂回老树尾（回程票只此一张）——
+        if (line === "/unrevert") {
+          if (revertOldTail === null) {
+            console.log("没有可撤销的回滚。");
+            continue;
+          }
+          leafOverride = revertOldTail;
+          revertOldTail = null;
+          mode = detectBranch(entries, leafOverride);
+          console.log(`↩️ 撤销回滚：下一句挂回 [${leafOverride}]；/tree 查看位置`);
+          continue;
+        }
+
         // —— /explain：只在主线有效；侧枝里当普通追问处理（范围外：侧枝内不再分叉）——
         if (line.startsWith("/explain")) {
           if (mode.state !== "idle") {
@@ -175,12 +224,28 @@ export async function runRepl(opts: {
         }
 
         // —— 普通输入按状态分派 ——
+        // rollback 一次性票在发车前消费（成败都清——防旧票串到下一句；树已持久，报错续站不受影响）
         if (mode.state === "idle") {
+          const parentOverride = leafOverride;
+          leafOverride = null;
           console.log(
-            await runAgent({ stem, header, entries, task: line, maxSteps, compaction, gateMode, workspaceRoot, ask }),
+            await runAgent({
+              stem,
+              header,
+              entries,
+              task: line,
+              maxSteps,
+              compaction,
+              gateMode,
+              workspaceRoot,
+              ask,
+              parentOverride,
+            }),
           );
         } else if (mode.state === "explain") {
-          console.log(await talk(stem, header, entries, workspaceRoot, line));
+          const parentOverride = leafOverride;
+          leafOverride = null;
+          console.log(await talk(stem, header, entries, workspaceRoot, line, undefined, parentOverride));
         } else {
           // 复述检验：答案 + 判定指令（两条入账，模型一起看）
           const reply = await talk(stem, header, entries, workspaceRoot, line, PROMPTS.judge);

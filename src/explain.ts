@@ -63,8 +63,9 @@ export async function talk(
   workspaceRoot: string,
   content: string,
   instruction?: string,
+  parentOverride?: string | null, // /rollback redirect（想法 #14）：第一颗珠挂点；缺省挂数组尾
 ): Promise<string> {
-  const q = appendMessage(stem, tailId(entries), { role: "user", content });
+  const q = appendMessage(stem, parentOverride ?? tailId(entries), { role: "user", content });
   entries.push(q);
   if (instruction) {
     const inst = appendMessage(stem, tailId(entries), { role: "user", content: instruction });
