@@ -146,6 +146,20 @@ test("rollback 后下一句挂目标珠下：弃线自动线外，投影只走�
   assert.match(renderTree(fresh), /b8/);
 });
 
+// —— /tree ★ 活跃线标记（回滚不改树，「脚下在哪条线」得标出来看）——
+
+test("renderTree ★ 标记：活跃线带星，弃线与未传叶子时不标", () => {
+  const fresh: Entry[] = [...entries, msg("new01", "u5", "user", "重来")];
+  const marked = renderTree(fresh, "new01"); // 脚下 = 挂 u5 下的新珠（redirect 消费后）
+  const starred = marked.split("\n").filter((l) => l.includes("★"));
+  assert.deepEqual(
+    starred.map((l) => (l.match(/\[([a-z0-9]+)\]$/) ?? [])[1]),
+    ["u1", "a2", "t3", "t4", "u5", "new01"], // ★ 恰好整条活跃线，b8/a9/a6/u7 一颗不多
+  );
+  assert.doesNotMatch(marked.split("\n").find((l) => l.includes("a6")) ?? "", /★/); // 弃线不标
+  assert.doesNotMatch(renderTree(fresh), /★/); // 不传叶子 = 老口径，零标（观测者格式不受影响）
+});
+
 // —— 判态白送（验收 4：同一把刀重算，带暗号判 explain = 正确语义不特判）——
 
 test("rollback 后判态：主线落点 idle；侧枝线落点 explain（还原侧枝中）", () => {

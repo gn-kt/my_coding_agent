@@ -143,7 +143,8 @@ export async function runRepl(opts: {
       }
       if (line === "/exit") break;
       if (line === "/tree") {
-        console.log(renderTree(entries));
+        // ★ 活跃线标记：回滚不改树，「脚下在哪条线」得标出来看（redirect 未消费时脚下=目标珠）
+        console.log(renderTree(entries, leafOverride ?? tailId(entries)));
         continue;
       }
 

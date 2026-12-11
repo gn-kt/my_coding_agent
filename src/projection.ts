@@ -90,20 +90,26 @@ export function entryLabel(e: Entry): string {
 }
 
 // 树形文本（/tree 用）：根 → 叶深度优先，分叉处 ├─/└─，每行带 id 方便 /resume 定位。纯展示。
-export function renderTree(entries: Entry[]): string {
+// activeLeafId 可选：给出则沿它摸活跃路径，线上的珠标 ★——回滚不改树，/tree 全树照显，
+// 「脚下在哪条线」靠这个标记看（想法 #14：回滚的可见性在线上，不在树上）。
+export function renderTree(entries: Entry[], activeLeafId?: string | null): string {
   const children = new Map<string | null, Entry[]>();
   for (const e of entries) {
     const list = children.get(e.parentId) ?? [];
     list.push(e);
     children.set(e.parentId, list);
   }
+  const active = activeLeafId != null
+    ? new Set(pathFromLeaf(entries, activeLeafId).map((e) => e.id))
+    : null;
 
   const lines: string[] = [];
   const walk = (parentId: string | null, prefix: string): void => {
     const list = children.get(parentId) ?? [];
     list.forEach((e, i) => {
       const isLast = i === list.length - 1;
-      lines.push(`${prefix}${isLast ? "└─ " : "├─ "}${entryLabel(e)} [${e.id}]`);
+      const mark = active ? (active.has(e.id) ? "★" : " ") : "";
+      lines.push(`${prefix}${isLast ? "└─ " : "├─ "}${mark} ${entryLabel(e)} [${e.id}]`);
       walk(e.id, prefix + (isLast ? "   " : "│  "));
     });
   };
